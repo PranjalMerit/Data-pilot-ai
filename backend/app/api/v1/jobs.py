@@ -183,6 +183,7 @@ def download_job_report_pdf(
 
     dataset = db.get(DatasetMetadata, job.dataset_id)
     summary = job.result_summary or {}
+    eda_report = (dataset.schema_json or {}).get("eda_report") if dataset else None
     pdf_bytes = PDFReportExporter().export_to_bytes(
         job_id=job.id,
         user_prompt=job.user_prompt,
@@ -190,6 +191,7 @@ def download_job_report_pdf(
         row_count=dataset.row_count if dataset else 0,
         column_count=dataset.column_count if dataset else 0,
         result_summary=summary,
+        eda_report=eda_report,
     )
 
     return Response(

@@ -44,7 +44,10 @@ def test_pdf_exporter_generates_valid_pdf_with_and_without_ml(tmp_path: Path):
         result_summary=summary_no_ml,
     )
     assert pdf_bytes.startswith(b"%PDF-")
-    assert len(pdf_bytes) > 1000
+    assert len(pdf_bytes) > 10000
+    assert pdf_bytes.count(b"/Type /Page") >= 5
+    png_bytes = exporter._render_plotly_png(summary_no_ml["charts"][0]["plotly_figure"])
+    assert png_bytes is not None and png_bytes.startswith(b"\x89PNG")
 
     summary_with_ml = {
         **summary_no_ml,
