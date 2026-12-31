@@ -16,8 +16,9 @@ def get_checkpointer(sqlite_path: Optional[str] = None) -> Iterator[object]:
     If `sqlite_path` is provided, uses `SqliteSaver` backed by that file (or `:memory:`).
     Otherwise connects to PostgreSQL via `langgraph-checkpoint-postgres`.
     """
-    if sqlite_path is not None:
-        conn = sqlite3.connect(sqlite_path, check_same_thread=False)
+    if sqlite_path is not None or settings.resolved_database_url.startswith("sqlite"):
+        resolved_sqlite_path = sqlite_path if sqlite_path is not None else "datapilot_checkpoints.db"
+        conn = sqlite3.connect(resolved_sqlite_path, check_same_thread=False)
         try:
             saver = SqliteSaver(conn)
             saver.setup()

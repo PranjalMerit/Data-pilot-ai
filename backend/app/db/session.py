@@ -1,4 +1,4 @@
-"""Database engine and session management for PostgreSQL."""
+"""Database engine and session management for PostgreSQL and local SQLite."""
 
 from typing import Generator
 
@@ -7,8 +7,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.config import settings
 
+db_url = settings.resolved_database_url
+connect_args = {"check_same_thread": False} if db_url.startswith("sqlite") else {}
+
 engine = create_engine(
-    settings.resolved_database_url,
+    db_url,
+    connect_args=connect_args,
     pool_pre_ping=True,
     future=True,
 )

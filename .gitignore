@@ -26,3 +26,8 @@ frontend/dist/
 .pytest_cache/
 .ruff_cache/
 .coverage
+
+# Local Databases
+*.db
+*.sqlite
+*.sqlite3
