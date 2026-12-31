@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from agents.llm_client import LLMClient
+from agents.llm_client import LLMClient, LLMClientError
 from agents.state import DataPilotState
 
 REPORT_SYSTEM_PROMPT = """You are the Report Agent for DataPilot AI.
@@ -37,33 +37,134 @@ class ReportAgent:
     def __init__(self, llm_client: Optional[LLMClient] = None) -> None:
         self.llm_client = llm_client or LLMClient(temperature=0.2)
 
+    @staticmethod
+    def _compact_ml_results(ml_results: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if not ml_results:
+            return None
+        compact = dict(ml_results)
+        if isinstance(compact.get("predictions"), list):
+            compact["predictions"] = compact["predictions"][:15]
+        if isinstance(compact.get("feature_importances"), list):
+            compact["feature_importances"] = compact["feature_importances"][:10]
+        return compact
+
+    @staticmethod
+    def _compact_analysis(analysis: Dict[str, Any]) -> Dict[str, Any]:
+        compact = dict(analysis)
+        grouped = compact.get("grouped_tables")
+        if isinstance(grouped, dict):
+            compact["grouped_tables"] = {
+                k: (v[:15] if isinstance(v, list) else v)
+                for k, v in list(grouped.items())[:5]
+            }
+        return compact
+
+    @staticmethod
+    def _build_fallback_report(
+        user_prompt: str,
+        eda_report: Dict[str, Any],
+        analysis_results: Dict[str, Any],
+        ml_results: Optional[Dict[str, Any]],
+        charts_meta: List[Dict[str, Any]],
+    ) -> str:
+        """Build a clean, grounded Markdown executive report when the LLM fails."""
+        lines: List[str] = [
+            "# DataPilot AI Executive Analysis Report",
+            "",
+            "## Executive Summary",
+            f"This report summarizes the automated analysis for: **{user_prompt}**.",
+            "",
+            f"- **Dataset Size:** {eda_report.get('row_count', 'N/A')} rows × {eda_report.get('column_count', 'N/A')} columns",
+        ]
+
+        key_metrics = analysis_results.get("key_metrics") or {}
+        if key_metrics:
+            lines.extend(["", "## Key Findings & Metrics"])
+            for k, v in key_metrics.items():
+                lines.append(f"- **{k.replace('_', ' ').title()}:** {v}")
+
+        if ml_results:
+            lines.extend(
+                [
+                    "",
+                    "## Machine Learning Model Performance",
+                    f"- **Task Type:** {ml_results.get('task_type', 'N/A')}",
+                    f"- **Model Used:** {ml_results.get('model_name', 'N/A')}",
+                    f"- **Target Column:** `{ml_results.get('target_column', 'N/A')}`",
+                ]
+            )
+            if ml_results.get("next_period_forecast") is not None:
+                lines.append(f"- **Next Period Forecast:** {ml_results['next_period_forecast']}")
+            metrics = ml_results.get("metrics") or {}
+            for mk, mv in metrics.items():
+                lines.append(f"- **{mk.upper()}:** {mv}")
+
+        if charts_meta:
+            lines.extend(["", "## Visual Insights"])
+            for c in charts_meta:
+                lines.append(f"- **{c.get('title', 'Chart')}** (`{c.get('chart_id', '')}`): {c.get('caption', '')}")
+
+        lines.extend(
+            [
+                "",
+                "## Recommendations",
+                "- Review the interactive charts and KPI cards above to validate key trends.",
+                "- Download the cleaned dataset and PDF report using the export buttons above.",
+            ]
+        )
+        return "\n".join(lines)
+
     def run(self, state: DataPilotState) -> Dict[str, Any]:
         """Generate grounded ExecutiveReport from shared DataPilotState."""
         job_id = state.get("job_id", "unassigned")
+        eda_report = state.get("eda_report") or {}
+        analysis_results = state.get("analysis_results") or {}
+        ml_results = state.get("ml_results")
         charts_meta = [
             {"chart_id": c.get("chart_id"), "title": c.get("title"), "caption": c.get("caption")}
             for c in (state.get("charts") or [])
         ]
 
+        compact_eda = {
+            "row_count": eda_report.get("row_count"),
+            "column_count": eda_report.get("column_count"),
+            "data_quality": eda_report.get("data_quality"),
+        }
+        compact_analysis = self._compact_analysis(analysis_results)
+        compact_ml = self._compact_ml_results(ml_results)
+
         prompt = (
             f"USER REQUEST: {state.get('user_prompt', '')}\n\n"
-            f"EDA SUMMARY: {json.dumps(state.get('eda_report') or {}, indent=2)}\n\n"
-            f"ANALYSIS FINDINGS: {json.dumps(state.get('analysis_results') or {}, indent=2)}\n\n"
-            f"ML RESULTS: {json.dumps(state.get('ml_results'), indent=2) if state.get('ml_results') else 'None'}\n\n"
+            f"EDA SUMMARY: {json.dumps(compact_eda, indent=2)}\n\n"
+            f"ANALYSIS FINDINGS: {json.dumps(compact_analysis, indent=2)}\n\n"
+            f"ML RESULTS: {json.dumps(compact_ml, indent=2) if compact_ml else 'None'}\n\n"
             f"CHARTS: {json.dumps(charts_meta, indent=2)}\n\n"
             "Generate a complete, grounded ExecutiveReport JSON."
         )
 
-        report, telemetry = self.llm_client.generate_structured(
-            prompt=prompt,
-            schema=ExecutiveReport,
-            system_prompt=REPORT_SYSTEM_PROMPT,
-            agent_name="report_agent",
-            job_id=job_id,
-        )
-
-        return {
-            "final_report_md": report.markdown_report,
-            "current_step": "report_completed",
-            "telemetry_logs": [telemetry.model_dump()],
-        }
+        try:
+            report, telemetry = self.llm_client.generate_structured(
+                prompt=prompt,
+                schema=ExecutiveReport,
+                system_prompt=REPORT_SYSTEM_PROMPT,
+                agent_name="report_agent",
+                job_id=job_id,
+            )
+            return {
+                "final_report_md": report.markdown_report,
+                "current_step": "report_completed",
+                "telemetry_logs": [telemetry.model_dump()],
+            }
+        except LLMClientError:
+            fallback_md = self._build_fallback_report(
+                user_prompt=state.get("user_prompt", ""),
+                eda_report=eda_report,
+                analysis_results=analysis_results,
+                ml_results=ml_results,
+                charts_meta=charts_meta,
+            )
+            return {
+                "final_report_md": fallback_md,
+                "current_step": "report_completed",
+                "telemetry_logs": [],
+            }

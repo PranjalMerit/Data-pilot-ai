@@ -207,10 +207,18 @@ class VisualizationAgent:
         analysis_results = state.get("analysis_results") or {}
         ml_results = state.get("ml_results")
 
+        compact_ml = None
+        if ml_results:
+            compact_ml = dict(ml_results)
+            if isinstance(compact_ml.get("predictions"), list):
+                compact_ml["predictions"] = compact_ml["predictions"][:20]
+            if isinstance(compact_ml.get("feature_importances"), list):
+                compact_ml["feature_importances"] = compact_ml["feature_importances"][:10]
+
         prompt = (
             f"USER REQUEST: {state.get('user_prompt', '')}\n\n"
             f"ANALYSIS FINDINGS:\n{json.dumps(analysis_results, indent=2)}\n\n"
-            f"ML RESULTS:\n{json.dumps(ml_results, indent=2) if ml_results else 'None'}\n\n"
+            f"ML RESULTS:\n{json.dumps(compact_ml, indent=2) if compact_ml else 'None'}\n\n"
             "Generate 1 to 3 validated Plotly charts summarizing these exact numbers."
         )
 
