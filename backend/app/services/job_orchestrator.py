@@ -99,10 +99,16 @@ class JobOrchestrator:
                     if job is not None:
                         if snapshot.next:
                             job.status = "PAUSED_FOR_APPROVAL"
+                            dataset = db.get(DatasetMetadata, job.dataset_id)
+                            approval_context = self._build_approval_context(values, dataset)
                             self.event_store.emit(
                                 job_id,
                                 "approval_required",
-                                {"status": "PAUSED_FOR_APPROVAL", "next_node": list(snapshot.next)},
+                                {
+                                    "status": "PAUSED_FOR_APPROVAL",
+                                    "next_node": list(snapshot.next),
+                                    "approval_context": approval_context,
+                                },
                             )
                         else:
                             step = values.get("current_step", "completed")
@@ -131,6 +137,17 @@ class JobOrchestrator:
         db: Session,
     ) -> Dict[str, Any]:
         """Resume or reject a paused HITL job."""
+        resumed_nodes: List[str] = []
+
+        def _on_node(node_name: str, update: Dict[str, Any]) -> None:
+            resumed_nodes.append(node_name)
+            step_name = update.get("current_step", node_name) if isinstance(update, dict) else node_name
+            self.event_store.emit(
+                job_id,
+                "agent_update",
+                {"node": node_name, "current_step": step_name},
+            )
+
         try:
             with get_checkpointer(sqlite_path=self._sqlite_checkpoint_path) as saver:
                 graph = self._build_graph(saver)
@@ -140,6 +157,7 @@ class JobOrchestrator:
                     approved=approved,
                     user_feedback=feedback,
                     db_session=db,
+                    on_node_update=_on_node,
                 )
                 job = db.get(AnalysisJob, job_id)
                 if job is not None:
@@ -154,6 +172,7 @@ class JobOrchestrator:
                     "job_id": job_id,
                     "status": job.status if job is not None else "UNKNOWN",
                     "current_step": final_state.get("current_step", ""),
+                    "completed_nodes": resumed_nodes,
                 }
         except Exception as exc:
             job = db.get(AnalysisJob, job_id)
@@ -166,7 +185,49 @@ class JobOrchestrator:
                 "job_id": job_id,
                 "status": "FAILED",
                 "current_step": f"failed: {exc}",
+                "completed_nodes": resumed_nodes,
             }
+
+    @staticmethod
+    def _build_approval_context(
+        values: Dict[str, Any],
+        dataset: Optional[DatasetMetadata],
+    ) -> Dict[str, Any]:
+        """Build a plain-English HITL approval summary for non-technical users."""
+        plan = values.get("execution_plan") or {}
+        analysis = values.get("analysis_results") or {}
+        key_metrics = analysis.get("key_metrics") or {}
+        task_type = str(plan.get("ml_task_type") or "regression")
+        target_col = plan.get("target_column")
+        feature_cols = plan.get("feature_columns") or []
+
+        queued_steps = ["Train Machine Learning Model"]
+        if plan.get("requires_visualization", True):
+            queued_steps.append("Generate Interactive Charts")
+        if plan.get("requires_report", True):
+            queued_steps.append("Write Executive Report")
+
+        key_findings = [
+            f"{k.replace('_', ' ').title()}: {v}"
+            for k, v in list(key_metrics.items())[:4]
+        ]
+
+        return {
+            "reason": (
+                "DataPilot AI has finished cleaning and analyzing your dataset and is ready to "
+                f"train a {task_type} machine learning model. Because model training is a "
+                "consequential step, we pause here so you can review the inputs and confirm."
+            ),
+            "dataset_filename": dataset.filename if dataset else "Uploaded dataset",
+            "row_count": dataset.row_count if dataset else 0,
+            "column_count": dataset.column_count if dataset else 0,
+            "task_type": task_type,
+            "target_column": target_col,
+            "feature_columns": feature_cols,
+            "key_findings": key_findings,
+            "completed_steps": ["Understand Request & Plan", "Clean & Analyze Data"],
+            "queued_steps": queued_steps,
+        }
 
     @staticmethod
     def _extract_result_summary(values: Dict[str, Any]) -> Dict[str, Any]:

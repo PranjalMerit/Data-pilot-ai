@@ -4,6 +4,7 @@ import { Play, Sparkles } from "lucide-react";
 interface PromptConsoleProps {
   disabled: boolean;
   isSubmitting: boolean;
+  isJobRunning?: boolean;
   onSubmitPrompt: (prompt: string) => void;
 }
 
@@ -16,6 +17,7 @@ const STARTER_PROMPTS = [
 export const PromptConsole: React.FC<PromptConsoleProps> = ({
   disabled,
   isSubmitting,
+  isJobRunning = false,
   onSubmitPrompt,
 }) => {
   const [prompt, setPrompt] = useState(STARTER_PROMPTS[0]);
@@ -60,14 +62,23 @@ export const PromptConsole: React.FC<PromptConsoleProps> = ({
           ))}
         </div>
 
-        <div className="flex justify-end">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-slate-500">
+            {isJobRunning
+              ? "An analysis is currently running — submitting now will add this request to your queue."
+              : "Ask in plain English; DataPilot AI will plan and run the steps automatically."}
+          </p>
           <button
             type="submit"
             disabled={disabled || isSubmitting || !prompt.trim()}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
           >
             <Play className="h-4 w-4" />
-            {isSubmitting ? "Starting Multi-Agent Workflow..." : "Run Analysis"}
+            {isSubmitting
+              ? "Starting..."
+              : isJobRunning
+              ? "Add to Queue"
+              : "Run Analysis"}
           </button>
         </div>
       </form>

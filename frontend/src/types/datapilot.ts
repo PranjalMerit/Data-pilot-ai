@@ -51,10 +51,31 @@ export interface JobStartResponse {
   status: JobStatus;
 }
 
+export interface ApprovalContext {
+  reason: string;
+  dataset_filename: string;
+  row_count: number;
+  column_count: number;
+  task_type: string;
+  target_column?: string | null;
+  feature_columns: string[];
+  key_findings: string[];
+  completed_steps: string[];
+  queued_steps: string[];
+}
+
 export interface JobApprovalResponse {
   job_id: string;
   status: JobStatus;
   current_step: string;
+  completed_nodes?: string[];
+}
+
+export interface QueuedTask {
+  local_id: string;
+  prompt: string;
+  status: "ACTIVE" | "QUEUED" | "COMPLETED" | "FAILED" | "REJECTED";
+  job_id?: string;
 }
 
 export interface PlotlyChartArtifact {

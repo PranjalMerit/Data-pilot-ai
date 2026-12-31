@@ -82,24 +82,51 @@ class LLMClient:
         messages.append(("human", prompt))
 
         if schema is not None:
-            # OpenAI/Azure strict json_schema rejects Dict[str, Any] fields like
-            # CleaningConfig.constant_fill_values and ChartArtifact.plotly_figure.
-            structured_llm = llm.with_structured_output(
-                schema,
-                method="function_calling",
-                include_raw=True,
-            )
-            response = structured_llm.invoke(messages)
-            parsed = response["parsed"]
-            if parsed is None and response.get("parsing_error") is not None:
-                raise response["parsing_error"]
-            raw = response.get("raw")
-            usage = getattr(raw, "usage_metadata", None) or {}
-            return (
-                parsed,
-                int(usage.get("input_tokens", 0)),
-                int(usage.get("output_tokens", 0)),
-            )
+            # OpenAI/Azure/OpenRouter strict json_schema or function_calling can
+            # reject Dict[str, Any] fields on some providers with 400 errors.
+            # Try function_calling first, then fall back to JSON-prompt extraction.
+            try:
+                structured_llm = llm.with_structured_output(
+                    schema,
+                    method="function_calling",
+                    include_raw=True,
+                )
+                response = structured_llm.invoke(messages)
+                parsed = response["parsed"]
+                if parsed is None and response.get("parsing_error") is not None:
+                    raise response["parsing_error"]
+                raw = response.get("raw")
+                usage = getattr(raw, "usage_metadata", None) or {}
+                return (
+                    parsed,
+                    int(usage.get("input_tokens", 0)),
+                    int(usage.get("output_tokens", 0)),
+                )
+            except Exception:
+                schema_json = json.dumps(schema.model_json_schema(), indent=2)
+                json_instruction = (
+                    f"{system_prompt}\n\n"
+                    "Respond ONLY with a valid JSON object matching this JSON Schema "
+                    "(no markdown fences, no commentary):\n"
+                    f"{schema_json}"
+                ).strip()
+                fallback_messages = [("system", json_instruction), ("human", prompt)]
+                raw = llm.invoke(fallback_messages)
+                text = str(raw.content).strip()
+                if text.startswith("```"):
+                    lines = text.splitlines()
+                    if lines and lines[0].startswith("```"):
+                        lines = lines[1:]
+                    if lines and lines[-1].strip().startswith("```"):
+                        lines = lines[:-1]
+                    text = "\n".join(lines).strip()
+                parsed = schema.model_validate(json.loads(text))
+                usage = getattr(raw, "usage_metadata", None) or {}
+                return (
+                    parsed,
+                    int(usage.get("input_tokens", 0)),
+                    int(usage.get("output_tokens", 0)),
+                )
 
         raw = llm.invoke(messages)
         usage = getattr(raw, "usage_metadata", None) or {}

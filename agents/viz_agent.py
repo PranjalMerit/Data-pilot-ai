@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 import plotly.io as pio
 from pydantic import BaseModel, Field
 
-from agents.llm_client import LLMClient
+from agents.llm_client import LLMClient, LLMClientError
 from agents.state import DataPilotState
 
 VIZ_SYSTEM_PROMPT = """You are the Visualization Agent for DataPilot AI.
@@ -85,6 +85,122 @@ class VisualizationAgent:
         self.llm_client = llm_client or LLMClient(temperature=0.0)
         self.validator = validator or PlotlySchemaValidator()
 
+    @staticmethod
+    def _build_fallback_charts(
+        analysis_results: Dict[str, Any],
+        ml_results: Optional[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Build deterministic Plotly charts from grounded findings when LLM chart generation fails."""
+        charts: List[Dict[str, Any]] = []
+
+        if ml_results:
+            preds = ml_results.get("predictions") or []
+            if preds:
+                labels = [str(p.get("label", idx)) for idx, p in enumerate(preds)]
+                actuals = [p.get("actual") for p in preds]
+                predicted = [p.get("predicted") for p in preds]
+                traces: List[Dict[str, Any]] = []
+                if any(a is not None for a in actuals):
+                    traces.append({"type": "scatter", "mode": "lines+markers", "name": "Actual", "x": labels, "y": actuals})
+                traces.append({"type": "scatter", "mode": "lines+markers", "name": "Predicted", "x": labels, "y": predicted})
+                charts.append(
+                    {
+                        "chart_id": "ml_predictions_fallback",
+                        "title": f"Actual vs. Predicted ({ml_results.get('target_column', 'Target')})",
+                        "chart_type": "line",
+                        "caption": f"Model: {ml_results.get('model_name', 'ML')} ({ml_results.get('task_type', 'prediction')}).",
+                        "plotly_figure": {
+                            "data": traces,
+                            "layout": {
+                                "title": f"Actual vs. Predicted ({ml_results.get('target_column', 'Target')})",
+                                "xaxis": {"title": "Observation / Period"},
+                                "yaxis": {"title": str(ml_results.get("target_column", "Value"))},
+                            },
+                        },
+                    }
+                )
+
+            importances = ml_results.get("feature_importances") or []
+            if importances:
+                top = importances[:10]
+                charts.append(
+                    {
+                        "chart_id": "ml_feature_importance_fallback",
+                        "title": "Top Feature Importances",
+                        "chart_type": "bar",
+                        "caption": "Most influential features used by the trained ML model.",
+                        "plotly_figure": {
+                            "data": [
+                                {
+                                    "type": "bar",
+                                    "x": [str(item.get("feature", "")) for item in top],
+                                    "y": [float(item.get("importance", 0.0)) for item in top],
+                                    "name": "Importance",
+                                }
+                            ],
+                            "layout": {
+                                "title": "Top Feature Importances",
+                                "xaxis": {"title": "Feature"},
+                                "yaxis": {"title": "Importance"},
+                            },
+                        },
+                    }
+                )
+
+        grouped_tables = analysis_results.get("grouped_tables") or {}
+        for table_name, rows in list(grouped_tables.items())[:2]:
+            if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                keys = list(rows[0].keys())
+                if len(keys) >= 2:
+                    x_vals = [str(r.get(keys[0], "")) for r in rows[:15]]
+                    y_vals = [r.get(keys[1], 0) for r in rows[:15]]
+                    charts.append(
+                        {
+                            "chart_id": f"grouped_{table_name}_fallback",
+                            "title": table_name.replace("_", " ").title(),
+                            "chart_type": "bar",
+                            "caption": f"Summary grouped by {keys[0]}.",
+                            "plotly_figure": {
+                                "data": [{"type": "bar", "x": x_vals, "y": y_vals, "name": str(keys[1])}],
+                                "layout": {
+                                    "title": table_name.replace("_", " ").title(),
+                                    "xaxis": {"title": str(keys[0])},
+                                    "yaxis": {"title": str(keys[1])},
+                                },
+                            },
+                        }
+                    )
+
+        if not charts:
+            key_metrics = analysis_results.get("key_metrics") or {}
+            numeric_items = [(k, float(v)) for k, v in key_metrics.items() if isinstance(v, (int, float))]
+            if numeric_items:
+                charts.append(
+                    {
+                        "chart_id": "key_metrics_fallback",
+                        "title": "Key Analytical Metrics",
+                        "chart_type": "bar",
+                        "caption": "Summary of computed numeric KPIs.",
+                        "plotly_figure": {
+                            "data": [
+                                {
+                                    "type": "bar",
+                                    "x": [k.replace("_", " ").title() for k, _ in numeric_items],
+                                    "y": [v for _, v in numeric_items],
+                                    "name": "Value",
+                                }
+                            ],
+                            "layout": {
+                                "title": "Key Analytical Metrics",
+                                "xaxis": {"title": "Metric"},
+                                "yaxis": {"title": "Value"},
+                            },
+                        },
+                    }
+                )
+
+        return charts
+
     def run(self, state: DataPilotState) -> Dict[str, Any]:
         """Generate validated Plotly charts grounded in analysis_results and ml_results."""
         job_id = state.get("job_id", "unassigned")
@@ -98,21 +214,28 @@ class VisualizationAgent:
             "Generate 1 to 3 validated Plotly charts summarizing these exact numbers."
         )
 
-        batch, telemetry = self.llm_client.generate_structured(
-            prompt=prompt,
-            schema=ChartBatchOutput,
-            system_prompt=VIZ_SYSTEM_PROMPT,
-            agent_name="visualization_agent",
-            job_id=job_id,
-        )
-
+        telemetry_logs: List[Dict[str, Any]] = []
         validated_charts: List[Dict[str, Any]] = []
-        for chart in batch.charts:
-            self.validator.validate(chart.plotly_figure)
-            validated_charts.append(chart.model_dump())
+
+        try:
+            batch, telemetry = self.llm_client.generate_structured(
+                prompt=prompt,
+                schema=ChartBatchOutput,
+                system_prompt=VIZ_SYSTEM_PROMPT,
+                agent_name="visualization_agent",
+                job_id=job_id,
+            )
+            telemetry_logs.append(telemetry.model_dump())
+            for chart in batch.charts:
+                self.validator.validate(chart.plotly_figure)
+                validated_charts.append(chart.model_dump())
+        except LLMClientError:
+            for chart_dict in self._build_fallback_charts(analysis_results, ml_results):
+                self.validator.validate(chart_dict["plotly_figure"])
+                validated_charts.append(chart_dict)
 
         return {
             "charts": validated_charts,
             "current_step": "visualization_completed",
-            "telemetry_logs": [telemetry.model_dump()],
+            "telemetry_logs": telemetry_logs,
         }

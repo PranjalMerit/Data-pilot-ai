@@ -247,6 +247,7 @@ def resume_workflow(
     approved: bool,
     user_feedback: Optional[str] = None,
     db_session: Any = None,
+    on_node_update: Optional[Callable[[str, Dict[str, Any]], None]] = None,
 ) -> DataPilotState:
     """Resume or reject a paused HITL workflow using its persisted checkpoint."""
     from backend.app.db.models import AnalysisJob
@@ -280,7 +281,14 @@ def resume_workflow(
         job_row.status = "RUNNING"
         db_session.commit()
 
-    final_state = compiled_graph.invoke(None, config=config)
+    if on_node_update is not None:
+        for chunk in compiled_graph.stream(None, config=config, stream_mode="updates"):
+            for node_name, update in chunk.items():
+                on_node_update(node_name, update if isinstance(update, dict) else {})
+        final_state = compiled_graph.get_state(config).values
+    else:
+        final_state = compiled_graph.invoke(None, config=config)
+
     if job_row is not None:
         job_row.status = (
             "COMPLETED"

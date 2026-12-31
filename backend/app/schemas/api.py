@@ -43,6 +43,7 @@ class JobApprovalResponse(BaseModel):
     job_id: str
     status: str
     current_step: str
+    completed_nodes: List[str] = Field(default_factory=list)
 
 
 class JobResultsResponse(BaseModel):
