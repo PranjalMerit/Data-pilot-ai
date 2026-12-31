@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/api/client.ts","./src/components/agentprogresstracker.tsx","./src/components/analyticsdashboard.tsx","./src/components/approvalmodal.tsx","./src/components/datasetuploader.tsx","./src/components/promptconsole.tsx","./src/types/datapilot.ts","./src/types/plotly-factory.d.ts"],"version":"5.9.3"}

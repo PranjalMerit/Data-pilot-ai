@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Environment & Secrets
+.env
+.env.local
+
+# Data & Uploads
+data/uploads/*
+!data/uploads/.gitkeep
+data/samples/*.csv
+data/samples/*.xlsx
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Testing & Tools
+.pytest_cache/
+.ruff_cache/
+.coverage
