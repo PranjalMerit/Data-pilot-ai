@@ -34,10 +34,12 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
         </p>
 
         <div className="mt-4">
-          <label className="mb-1 block text-xs font-medium text-slate-600">
+          <label htmlFor="hitl-feedback" className="mb-1 block text-xs font-medium text-slate-600">
             Optional Feedback / Instructions
           </label>
           <input
+            id="hitl-feedback"
+            name="hitl-feedback"
             type="text"
             value={feedback}
             onChange={(e) => setFeedback(e.target.value)}
@@ -50,7 +52,11 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
           <button
             type="button"
             disabled={isSubmitting}
-            onClick={() => onDecision(false, feedback.trim() || undefined)}
+            onClick={() => {
+              const trimmed = feedback.trim() || undefined;
+              setFeedback("");
+              onDecision(false, trimmed);
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
           >
             <X className="h-4 w-4" /> Reject
@@ -58,7 +64,11 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
           <button
             type="button"
             disabled={isSubmitting}
-            onClick={() => onDecision(true, feedback.trim() || undefined)}
+            onClick={() => {
+              const trimmed = feedback.trim() || undefined;
+              setFeedback("");
+              onDecision(true, trimmed);
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
           >
             <Check className="h-4 w-4" /> {isSubmitting ? "Resuming..." : "Approve & Continue"}

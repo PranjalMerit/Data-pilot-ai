@@ -45,6 +45,38 @@ class MLAgent:
             return pd.read_csv(path)
         return pd.read_excel(path)
 
+    @staticmethod
+    def _find_datetime_column(df: pd.DataFrame, preferred: Optional[str] = None) -> Optional[str]:
+        """Return a valid datetime or date-parseable column name, or None if unavailable."""
+        def _is_parseable_datetime(series: pd.Series) -> bool:
+            if pd.api.types.is_datetime64_any_dtype(series):
+                return True
+            if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+                return False
+            sample = series.dropna().astype(str).head(20)
+            if sample.empty:
+                return False
+            parsed = pd.to_datetime(sample, errors="coerce")
+            return float(parsed.notna().mean()) >= 0.8
+
+        if preferred and preferred in df.columns and _is_parseable_datetime(df[preferred]):
+            return preferred
+
+        for col in df.columns:
+            if pd.api.types.is_datetime64_any_dtype(df[col]):
+                return col
+
+        date_hints = ("date", "time", "month", "year", "period", "day", "week", "quarter")
+        for col in df.columns:
+            if any(hint in col.lower() for hint in date_hints) and _is_parseable_datetime(df[col]):
+                return col
+
+        for col in df.columns:
+            if _is_parseable_datetime(df[col]):
+                return col
+
+        return None
+
     def run(self, state: DataPilotState) -> Dict[str, Any]:
         """Select model family and run leak-free training via MLRunner."""
         job_id = state.get("job_id", "unassigned")
@@ -70,32 +102,46 @@ class MLAgent:
             job_id=job_id,
         )
 
+        target_col = selection.target_column
+        if target_col not in df.columns:
+            planned_target = plan.get("target_column")
+            if planned_target and planned_target in df.columns:
+                target_col = planned_target
+            else:
+                num_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+                target_col = num_cols[-1] if num_cols else str(df.columns[-1])
+
+        valid_features = [c for c in selection.feature_columns if c in df.columns and c != target_col]
+
         if task_type == "forecasting":
-            date_col = selection.date_column
-            if not date_col:
-                # Fallback to first datetime-like column
-                dt_cols = [c for c in df.columns if pd.api.types.is_datetime64_any_dtype(df[c]) or "date" in c.lower()]
-                if not dt_cols:
-                    raise ValueError("Forecasting task requires a datetime column, but none was found.")
-                date_col = dt_cols[0]
-            ml_results: MLResults = self.ml_runner.run_forecasting(
-                df=df,
-                date_column=date_col,
-                target_column=selection.target_column,
-                model_choice=selection.model_choice,
-            )
+            date_col = self._find_datetime_column(df, selection.date_column)
+            if date_col is not None:
+                ml_results: MLResults = self.ml_runner.run_forecasting(
+                    df=df,
+                    date_column=date_col,
+                    target_column=target_col,
+                    model_choice=selection.model_choice,
+                )
+            else:
+                # Graceful fallback to regression when no datetime column exists
+                ml_results = self.ml_runner.run_regression(
+                    df=df,
+                    target_column=target_col,
+                    feature_columns=valid_features or None,
+                    model_choice=selection.model_choice,
+                )
         elif task_type == "classification":
             ml_results = self.ml_runner.run_classification(
                 df=df,
-                target_column=selection.target_column,
-                feature_columns=selection.feature_columns or None,
+                target_column=target_col,
+                feature_columns=valid_features or None,
                 model_choice=selection.model_choice,
             )
         else:
             ml_results = self.ml_runner.run_regression(
                 df=df,
-                target_column=selection.target_column,
-                feature_columns=selection.feature_columns or None,
+                target_column=target_col,
+                feature_columns=valid_features or None,
                 model_choice=selection.model_choice,
             )
 

@@ -131,28 +131,41 @@ class JobOrchestrator:
         db: Session,
     ) -> Dict[str, Any]:
         """Resume or reject a paused HITL job."""
-        with get_checkpointer(sqlite_path=self._sqlite_checkpoint_path) as saver:
-            graph = self._build_graph(saver)
-            final_state = resume_workflow(
-                compiled_graph=graph,
-                job_id=job_id,
-                approved=approved,
-                user_feedback=feedback,
-                db_session=db,
-            )
+        try:
+            with get_checkpointer(sqlite_path=self._sqlite_checkpoint_path) as saver:
+                graph = self._build_graph(saver)
+                final_state = resume_workflow(
+                    compiled_graph=graph,
+                    job_id=job_id,
+                    approved=approved,
+                    user_feedback=feedback,
+                    db_session=db,
+                )
+                job = db.get(AnalysisJob, job_id)
+                if job is not None:
+                    job.result_summary = self._extract_result_summary(final_state)
+                    db.commit()
+                    self.event_store.emit(
+                        job_id,
+                        "completed" if approved else "rejected",
+                        {"status": job.status, "current_step": final_state.get("current_step", "")},
+                    )
+                return {
+                    "job_id": job_id,
+                    "status": job.status if job is not None else "UNKNOWN",
+                    "current_step": final_state.get("current_step", ""),
+                }
+        except Exception as exc:
             job = db.get(AnalysisJob, job_id)
             if job is not None:
-                job.result_summary = self._extract_result_summary(final_state)
+                job.status = "FAILED"
+                job.result_summary = {"error": str(exc)}
                 db.commit()
-                self.event_store.emit(
-                    job_id,
-                    "completed" if approved else "rejected",
-                    {"status": job.status, "current_step": final_state.get("current_step", "")},
-                )
+            self.event_store.emit(job_id, "job_error", {"status": "FAILED", "error": str(exc)})
             return {
                 "job_id": job_id,
-                "status": job.status if job is not None else "UNKNOWN",
-                "current_step": final_state.get("current_step", ""),
+                "status": "FAILED",
+                "current_step": f"failed: {exc}",
             }
 
     @staticmethod

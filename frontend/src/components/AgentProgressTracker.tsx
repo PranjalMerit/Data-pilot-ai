@@ -6,6 +6,7 @@ import type { JobStatus } from "../types/datapilot";
 interface AgentProgressTrackerProps {
   jobId: string;
   refreshTrigger: number;
+  statusOverride?: JobStatus | null;
   onStatusChange: (status: JobStatus, nextNode?: string[], errorMessage?: string) => void;
 }
 
@@ -26,6 +27,7 @@ const STAGES: AgentStage[] = [
 export const AgentProgressTracker: React.FC<AgentProgressTrackerProps> = ({
   jobId,
   refreshTrigger,
+  statusOverride,
   onStatusChange,
 }) => {
   const [completedNodes, setCompletedNodes] = useState<string[]>([]);
@@ -33,6 +35,29 @@ export const AgentProgressTracker: React.FC<AgentProgressTrackerProps> = ({
   const [pausedNode, setPausedNode] = useState<string | null>(null);
 
   useEffect(() => {
+    if (statusOverride) {
+      setActiveStatus(statusOverride);
+      if (statusOverride === "COMPLETED") {
+        setCompletedNodes((prev) =>
+          Array.from(
+            new Set([
+              ...prev,
+              "ml_engineer",
+              "visualizer",
+              "reporter",
+              "manager_finalize",
+            ])
+          )
+        );
+      }
+      if (statusOverride !== "PAUSED_FOR_APPROVAL") {
+        setPausedNode(null);
+      }
+    }
+  }, [statusOverride]);
+
+  useEffect(() => {
+    setCompletedNodes([]);
     setActiveStatus("RUNNING");
     setPausedNode(null);
     const source = new EventSource(getJobStreamUrl(jobId));

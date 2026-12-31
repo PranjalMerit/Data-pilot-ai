@@ -3,6 +3,7 @@ import Plotly from "plotly.js-dist-min";
 import createPlotlyComponent from "react-plotly.js/factory";
 import { Download, FileText, BarChart3, Cpu } from "lucide-react";
 import { getCleanedDatasetUrl, getPdfReportUrl } from "../api/client";
+import { MarkdownReport } from "./MarkdownReport";
 import type { JobResultsResponse } from "../types/datapilot";
 
 const Plot = createPlotlyComponent(Plotly);
@@ -129,9 +130,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({ results 
       {results.final_report_md && (
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
           <h3 className="mb-3 text-base font-semibold text-slate-900">Executive Report</h3>
-          <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-slate-700">
-            {results.final_report_md}
-          </pre>
+          <MarkdownReport content={results.final_report_md} />
         </div>
       )}
     </section>

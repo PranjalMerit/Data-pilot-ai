@@ -35,6 +35,8 @@ export const PromptConsole: React.FC<PromptConsoleProps> = ({
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <textarea
+          id="analysis-prompt"
+          name="analysis-prompt"
           rows={3}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}

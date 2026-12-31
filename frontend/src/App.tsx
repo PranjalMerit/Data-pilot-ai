@@ -18,6 +18,7 @@ export const App: React.FC = () => {
   const [approvalModalOpen, setApprovalModalOpen] = useState(false);
   const [pausedNodes, setPausedNodes] = useState<string[]>([]);
   const [isSubmittingApproval, setIsSubmittingApproval] = useState(false);
+  const [jobStatusOverride, setJobStatusOverride] = useState<JobStatus | null>(null);
   const [jobResults, setJobResults] = useState<JobResultsResponse | null>(null);
 
   const handleStartJob = async (prompt: string) => {
@@ -25,6 +26,7 @@ export const App: React.FC = () => {
     setIsStarting(true);
     setJobError(null);
     setJobResults(null);
+    setJobStatusOverride(null);
     try {
       const resp = await startAnalysisJob(uploadedDataset.dataset_id, prompt);
       setActiveJobId(resp.job_id);
@@ -62,16 +64,23 @@ export const App: React.FC = () => {
   const handleApprovalDecision = async (approved: boolean, feedback?: string) => {
     if (!activeJobId) return;
     setIsSubmittingApproval(true);
+    setJobError(null);
     try {
       const resp = await submitJobApproval(activeJobId, approved, feedback);
-      setApprovalModalOpen(false);
+      setJobStatusOverride(resp.status);
       if (resp.status === "COMPLETED") {
         const results = await fetchJobResults(activeJobId);
         setJobResults(results);
+      } else if (resp.status === "FAILED") {
+        setJobError(resp.current_step || "Analysis job failed after approval.");
+      } else if (resp.status === "REJECTED_BY_USER") {
+        setJobError("Execution was rejected by user. You can submit a new analysis prompt above.");
       }
     } catch (err) {
+      setJobStatusOverride("FAILED");
       setJobError(err instanceof Error ? err.message : "Approval submission failed.");
     } finally {
+      setApprovalModalOpen(false);
       setIsSubmittingApproval(false);
     }
   };
@@ -121,6 +130,7 @@ export const App: React.FC = () => {
           <AgentProgressTracker
             jobId={activeJobId}
             refreshTrigger={streamRefresh}
+            statusOverride={jobStatusOverride}
             onStatusChange={handleStatusChange}
           />
         )}
